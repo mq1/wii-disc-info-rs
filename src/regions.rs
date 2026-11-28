@@ -55,7 +55,7 @@ impl RegionCode {
         }
     }
 
-    pub const fn as_str(&self) -> &'static str {
+    pub const fn into_str(self) -> &'static str {
         match self {
             Self::SystemWiiChannels => "System Wii Channels (i.e. Mii Channel)",
             Self::UfouriaTheSagaNA => "Ufouria: The Saga (NA)",
@@ -97,12 +97,12 @@ impl RegionCode {
 
 impl std::fmt::Display for RegionCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.as_str().fmt(f)
+        self.into_str().fmt(f)
     }
 }
 
 impl AsRef<str> for RegionCode {
     fn as_ref(&self) -> &str {
-        self.as_str()
+        self.into_str()
     }
 }

@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Manuel Quarneti <mq1@ik.me>
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::{RegionCode, util::ArrayString};
+use crate::RegionCode;
+use std::io;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd, Hash)]
 #[repr(transparent)]
-pub struct GameID(ArrayString<6>);
+pub struct GameID([u8; 6]);
 
 impl Default for GameID {
     fn default() -> Self {
-        Self(ArrayString::zero_filled())
+        Self([0; 6])
     }
 }
 
@@ -17,42 +18,33 @@ impl GameID {
     #[must_use]
     #[inline]
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
+        let len = if self.0[4] == 0 { 4 } else { 6 };
 
-    #[must_use]
-    #[inline]
-    pub fn as_partial_str(&self) -> &str {
-        self.0.as_str_until::<3>()
+        // SAFETY: validated in TryFrom
+        unsafe { std::str::from_utf8_unchecked(&self.0[..len]) }
     }
 
     #[must_use]
     #[inline]
     pub fn as_bytes(&self) -> &[u8; 6] {
-        self.0.as_bytes()
+        &self.0
     }
 
     #[must_use]
     #[inline]
     pub fn to_bytes(&self) -> [u8; 6] {
-        self.0.to_bytes()
-    }
-
-    #[must_use]
-    #[inline]
-    pub fn system_code(&self) -> u8 {
-        self.0.byte_at::<0>()
+        self.0
     }
 
     #[must_use]
     #[inline]
     pub fn region(&self) -> RegionCode {
         // Ratatouille (RLWW78) has a region byte of 'W', but it's actually a Scandinavian release
-        if self.0 == *b"RLWW78" {
+        if self.0.eq(b"RLWW78") {
             return RegionCode::Scandinavia;
         }
 
-        RegionCode::from_region_byte(self.0.byte_at::<3>())
+        RegionCode::from_region_byte(self.0[3])
     }
 
     #[must_use]
@@ -60,31 +52,30 @@ impl GameID {
     /// Compact representation of the game ID as a 32-bit unsigned integer
     pub fn to_u32(&self) -> u32 {
         // already validated in "validate characters"
-        u32::from_str_radix(self.0.as_str(), 36).unwrap()
+        u32::from_str_radix(self.as_str(), 36).unwrap()
     }
 }
 
-impl TryFrom<ArrayString<6>> for GameID {
-    type Error = std::io::Error;
+impl TryFrom<[u8; 6]> for GameID {
+    type Error = io::Error;
 
-    fn try_from(value: ArrayString<6>) -> Result<Self, Self::Error> {
+    fn try_from(value: [u8; 6]) -> Result<Self, Self::Error> {
         // validate length
-        let len = value.len();
+        let len = value.iter().position(|&b| b == 0).unwrap_or(6);
         if len != 4 && len != 6 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
                 "invalid game id length",
             ));
         }
 
         // validate characters
-        if !value
-            .as_bytes()
+        if !value[..len]
             .iter()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
                 "invalid game id",
             ));
         }
@@ -94,32 +85,21 @@ impl TryFrom<ArrayString<6>> for GameID {
 }
 
 impl TryFrom<&[u8]> for GameID {
-    type Error = std::io::Error;
+    type Error = io::Error;
 
     fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
-        ArrayString::try_from(value)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-            .and_then(Self::try_from)
-    }
-}
+        let bytes = <[u8; 6]>::try_from(value)
+            .map_err(|_| io::Error::from(io::ErrorKind::UnexpectedEof))?;
 
-impl TryFrom<[u8; 6]> for GameID {
-    type Error = std::io::Error;
-
-    fn try_from(value: [u8; 6]) -> Result<Self, Self::Error> {
-        ArrayString::try_from(value)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-            .and_then(Self::try_from)
+        GameID::try_from(bytes)
     }
 }
 
 impl std::str::FromStr for GameID {
-    type Err = std::io::Error;
+    type Err = io::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse::<ArrayString<6>>()
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-            .and_then(Self::try_from)
+        s.as_bytes().try_into()
     }
 }
 

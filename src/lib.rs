@@ -2,59 +2,62 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 #![warn(clippy::all, rust_2018_idioms)]
-#![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod formats;
 pub mod game_id;
 mod gcz;
 pub mod regions;
-mod util;
 
 use crate::{formats::HeaderOffset, game_id::GameID};
 pub use formats::Format;
 pub use regions::RegionCode;
-use util::ArrayString;
+use std::io;
 
 const HEADER_SIZE: usize = 0x60;
 const WII_MAGIC: [u8; 4] = [0x5D, 0x1C, 0x9E, 0xA3];
 const GC_MAGIC: [u8; 4] = [0xC2, 0x33, 0x9F, 0x3D];
 const BUF_SIZE: usize = 0x8000; // 32 KiB
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meta {
     format: Format,
     game_id: GameID,
-    game_title: ArrayString<0x40>,
+    game_title: Box<str>,
     is_wii: bool,
     disc_number: u8,
     disc_version: u8,
 }
 
 impl Meta {
-    fn parse_header(header: [u8; HEADER_SIZE]) -> std::io::Result<Self> {
+    fn parse_header(header: [u8; HEADER_SIZE]) -> io::Result<Self> {
         // Validate Console
         let is_wii = header[0x18..0x1c] == WII_MAGIC;
         let is_gc = header[0x1c..0x20] == GC_MAGIC;
         if is_wii == is_gc {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
                 "invalid console",
             ));
         }
 
         let game_id = GameID::try_from(&header[0..6])?;
 
-        let game_title = ArrayString::try_from(&header[0x20..0x60])
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let game_title = {
+            let slice = &header[0x20..0x60];
 
-        // Validate Game Title length
-        if game_title.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "game title is empty",
-            ));
-        }
+            let len = slice.iter().position(|&b| b == 0).unwrap_or(0x40);
+            if len == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "game title is empty",
+                ));
+            }
+
+            std::str::from_utf8(&slice[..len])
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid title"))?
+                .into()
+        };
 
         let disc_number = header[6];
         let disc_version = header[7];
@@ -70,7 +73,7 @@ impl Meta {
     }
 
     /// Synchronous read
-    pub fn read(mut reader: impl std::io::Read) -> std::io::Result<Self> {
+    pub fn read(mut reader: impl io::Read) -> io::Result<Self> {
         let mut buf = vec![0u8; BUF_SIZE];
         reader.read_exact(&mut buf)?;
 
@@ -100,7 +103,7 @@ impl Meta {
     #[cfg(feature = "async")]
     pub async fn read_async(
         mut reader: impl futures_lite::AsyncReadExt + Unpin,
-    ) -> std::io::Result<Self> {
+    ) -> io::Result<Self> {
         let mut buf = vec![0u8; BUF_SIZE];
         reader.read_exact(&mut buf).await?;
 
@@ -164,6 +167,6 @@ impl Meta {
     #[must_use]
     #[inline]
     pub fn game_title(&self) -> &str {
-        self.game_title.as_str()
+        &self.game_title
     }
 }
